@@ -20,7 +20,9 @@ pub use selection::{select_frontier_prefix, FrontierSelectionDecision, FrontierS
 pub(crate) use semantic_facts::is_protected_instruction;
 pub use semantic_facts::project_semantic_fact_seeds;
 #[doc(hidden)]
-pub use semantic_facts::{transcript_has_constraint, SemanticFactProjectionError};
+pub use semantic_facts::{
+    correction_target, is_constraint_quote, transcript_has_constraint, SemanticFactProjectionError,
+};
 #[doc(hidden)]
 pub use validation::{
     validate_frontier_candidate, FrontierCandidateValidationDecision,

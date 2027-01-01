@@ -41,6 +41,20 @@ impl ChatModelPort for ProjectionFaultModel {
 
 #[async_trait]
 impl ChatModelPort for FallbackEvidenceModel {
+    async fn complete_attempt_with_usage(
+        &self,
+        request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+    ) -> Result<zen_agent_ports::ChatCompletionWithUsage> {
+        Ok(zen_agent_ports::ChatCompletionWithUsage {
+            completion: self.complete_attempt(request, attempt).await?,
+            usage: Some(zen_agent_ports::NormalizedProviderUsage {
+                input_tokens: Some(0),
+                output_tokens: None,
+                total_tokens: None,
+            }),
+        })
+    }
     async fn complete(&self, _request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
         unreachable!("attempt-aware completion is required")
     }
@@ -268,5 +282,195 @@ async fn projection_failure_keeps_flat_guard_decision_and_provider_behavior() ->
     );
     assert!(guard.provider_call_allowed);
     assert_eq!(guard.reason, "within_hard_limit");
+    Ok(())
+}
+
+#[tokio::test]
+async fn evidence_distinguishes_unknown_from_zero() -> Result<()> {
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model(FallbackEvidenceModel)
+        .await?;
+    let session = app.session().start_session().await?.session_id;
+    app.session()
+        .submit_prompt(session.clone(), "must keep PRIVATE_MARKER".into())
+        .await?;
+    let events = app
+        .session()
+        .list_runtime_events_after(session.clone(), 0)
+        .await?;
+    let mut guards = events
+        .iter()
+        .filter(|e| e.event_kind == "ContextFinalGuardEvaluated")
+        .map(|e| serde_json::from_str::<serde_json::Value>(&e.payload_json))
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(guards.len(), 2);
+    for guard in &mut guards {
+        let mut future = guard.clone();
+        future["context_attempt_metrics_v1"] = serde_json::json!({"future":true});
+        let old: ContextFinalGuardEvaluatedPayload = serde_json::from_value(future)?;
+        assert!(old.context_control_evidence_v2.is_some());
+    }
+    for start in events.iter().filter(|e| e.event_kind == "ModelCallStarted") {
+        let mut future: serde_json::Value = serde_json::from_str(&start.payload_json)?;
+        future["context_attempt_metrics_v1"] = serde_json::json!({"future":true});
+        let old: ModelCallStartedPayload = serde_json::from_value(future)?;
+        assert!(old.context_control_evidence_v2.is_some());
+    }
+    for guard in &guards {
+        let metrics = &guard["context_attempt_metrics_v1"];
+        assert_eq!(metrics["schema_revision"], 1);
+        assert!(!metrics.to_string().contains("PRIVATE_MARKER"));
+        assert_eq!(
+            metrics["constraint_coverage"],
+            serde_json::json!({"verified":1,"required":1})
+        );
+        let start: serde_json::Value = events
+            .iter()
+            .filter(|e| e.event_kind == "ModelCallStarted")
+            .map(|e| serde_json::from_str::<serde_json::Value>(&e.payload_json).unwrap())
+            .find(|e| e["attempt_id"] == guard["attempt_id"])
+            .unwrap();
+        assert_eq!(&start["context_attempt_metrics_v1"], metrics);
+        let total: u64 = metrics["source_units"]
+            .as_object()
+            .unwrap()
+            .values()
+            .map(|v| v.as_u64().unwrap())
+            .sum();
+        assert_eq!(guard["estimated_input_units"], total);
+        assert!(metrics["source_units"]["current_user"].as_u64().unwrap() > 0);
+        assert!(metrics["saved_units"].is_i64());
+    }
+    use serde_json::{json, Value};
+    use zen_agent_domain::{latest_context_attempt, ContextAttemptEvent};
+    let rows = events
+        .iter()
+        .map(|e| ContextAttemptEvent {
+            session_id: &session,
+            sequence_no: e.sequence_no,
+            kind: &e.event_kind,
+            payload_json: &e.payload_json,
+        })
+        .collect::<Vec<_>>();
+    let report = zen_agent_domain::aggregate_context_attempts(
+        "workspace",
+        rows.iter().copied().map(|e| (e, true)),
+    );
+    assert_eq!(report.groups.len(), 2);
+    assert!(report
+        .groups
+        .iter()
+        .all(|g| g.preparations == 1 && g.p50_micros == g.p95_micros));
+    let observed = latest_context_attempt(&session, &rows, true).unwrap();
+    assert_eq!(observed.actual_input_tokens, Some(0));
+    assert!(observed.is_complete());
+    assert_eq!(
+        observed.task_outcome,
+        Some(zen_agent_domain::ContextTaskOutcome::Completed)
+    );
+    let mut doubled = rows.clone();
+    doubled.push(
+        *rows
+            .iter()
+            .find(|r| r.kind == "ProviderUsageRecorded")
+            .unwrap(),
+    );
+    assert_eq!(
+        latest_context_attempt(&session, &doubled, true)
+            .unwrap()
+            .actual_input_tokens,
+        None
+    );
+    let resolve = |g: &Value, usages: &[Value], complete| {
+        let mut start = g.clone();
+        start["private"] = json!("PRIVATE_MARKER");
+        let start = start.to_string();
+        let payload = g.to_string();
+        let make = |sequence_no, kind, payload_json| ContextAttemptEvent {
+            session_id: "s",
+            sequence_no,
+            kind,
+            payload_json,
+        };
+        let strings: Vec<_> = usages.iter().map(Value::to_string).collect();
+        let mut rows = vec![
+            make(1, "ModelCallStarted", &start),
+            make(2, "ContextFinalGuardEvaluated", &payload),
+        ];
+        rows.extend(
+            strings
+                .iter()
+                .enumerate()
+                .map(|(i, s)| make(i as i64 + 3, "ProviderUsageRecorded", s)),
+        );
+        let view = latest_context_attempt("s", &rows, complete).unwrap();
+        assert!(!serde_json::to_string(&view)
+            .unwrap()
+            .contains("PRIVATE_MARKER"));
+        rows.push(make(100, "ModelCallStarted", "{"));
+        assert!(latest_context_attempt("s", &rows, true).is_none());
+        view
+    };
+    let mut g = guards.pop().unwrap();
+    let mut old = g.clone();
+    old.as_object_mut()
+        .unwrap()
+        .remove("context_attempt_metrics_v1");
+    old.as_object_mut()
+        .unwrap()
+        .remove("context_control_evidence_v2");
+    let _: ContextFinalGuardEvaluatedPayload = serde_json::from_value(old.clone())?;
+    let legacy = resolve(&old, &[], true);
+    assert_eq!(legacy.actual_input_tokens, None);
+    assert_eq!(legacy.saved_units, None);
+    old["hard_input_limit_units"] = json!(0);
+    old["estimated_input_units"] = json!(0);
+    assert_eq!(resolve(&old, &[], true).estimated_input_units, None);
+    let u = json!({"provider":g["provider"],"model":g["model"],"task_id":g["task_id"],"invocation_id":g["attempt_id"],"model_call_id":g["model_call_id"],"input_tokens":0,"route_digest":g["context_attempt_metrics_v1"]["route_digest"],"estimator_revision":1});
+    let known = resolve(&g, std::slice::from_ref(&u), true);
+    assert_eq!(known.actual_input_tokens, Some(0));
+    assert!(known.is_complete());
+    assert_eq!(resolve(&g, &[], true).actual_input_tokens, None);
+    let mut omitted = u.clone();
+    omitted.as_object_mut().unwrap().remove("invocation_id");
+    assert_eq!(resolve(&g, &[omitted], true).actual_input_tokens, None);
+    let mut invalid = g.clone();
+    invalid["context_attempt_metrics_v1"]["drop_reasons"]["PRIVATE_MARKER"] = json!(1);
+    assert!(resolve(&invalid, &[], true).drop_reasons.is_empty());
+    let mut mismatched = g.clone();
+    mismatched["context_control_evidence_v2"]["calibration"]["model_id"] = json!("PRIVATE_MARKER");
+    assert_eq!(
+        resolve(&mismatched, std::slice::from_ref(&u), true).actual_input_tokens,
+        None
+    );
+    assert_eq!(
+        resolve(&g, &[u.clone(), u.clone()], true).actual_input_tokens,
+        None
+    );
+    assert_eq!(
+        resolve(&g, std::slice::from_ref(&u), false).actual_input_tokens,
+        None
+    );
+    for key in [
+        "provider",
+        "task_id",
+        "model",
+        "invocation_id",
+        "model_call_id",
+        "route_digest",
+        "estimator_revision",
+    ] {
+        let mut other = u.clone();
+        other[key] = json!("PRIVATE_MARKER");
+        assert_eq!(resolve(&g, &[other], true).actual_input_tokens, None);
+    }
+    g["context_attempt_metrics_v1"]["before_units"] =
+        json!(g["estimated_input_units"].as_u64().unwrap() - 48);
+    g["context_attempt_metrics_v1"]["saved_units"] = json!(-48);
+    let expanded = resolve(&g, &[], true);
+    assert_eq!(expanded.saved_units, Some(-48));
+    g["context_attempt_metrics_v1"]["source_units"]["PRIVATE_MARKER"] = json!(0);
+    assert_eq!(resolve(&g, &[], true).source_units, None);
+
     Ok(())
 }

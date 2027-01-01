@@ -94,7 +94,7 @@ fn scale_units_ceil(raw_units: u32, effective_ratio_millis: u32) -> u32 {
 }
 
 impl CharFallbackContextUnitEstimator {
-    fn estimate_message(&self, message: &ModelMessage) -> u32 {
+    pub fn estimate_message(&self, message: &ModelMessage) -> u32 {
         let tool_call_units = message.tool_calls.iter().fold(0_u32, |total, call| {
             total
                 .saturating_add(self.estimate_text(&call.tool_call_id))

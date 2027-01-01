@@ -23,6 +23,8 @@ mod channel;
 mod coder_tools;
 mod compatibility;
 mod context;
+mod context_attempt;
+pub use context_attempt::*;
 mod context_evidence;
 mod context_evidence_wire;
 mod context_frontier;

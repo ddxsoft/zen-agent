@@ -1,5 +1,6 @@
 pub mod api;
 pub(crate) mod cancellation;
+pub(crate) mod context_attempt;
 pub(crate) mod context_evidence;
 pub(crate) mod context_planning;
 pub mod context_service;

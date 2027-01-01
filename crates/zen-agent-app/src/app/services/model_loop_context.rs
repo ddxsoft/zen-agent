@@ -239,6 +239,12 @@ impl ModelLoopContextService {
         let reduction_policy = runtime
             .context_reduction_policy_for_workspace(&session.workspace_id)
             .await?;
+        trace.attempt_baseline = Some(crate::session::context_attempt::AttemptBaseline::capture(
+            &session.session_id,
+            &frontier_context,
+            &messages,
+            &reduction_policy,
+        ));
         let mut applied_reduction = crate::session::reduction::reduce_tool_loop_recheck_messages(
             messages,
             &mut trace,

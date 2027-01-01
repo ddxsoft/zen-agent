@@ -1092,10 +1092,11 @@ async fn retry_measures_rendered_request() -> Result<()> {
         fail_at: 1,
         ..Default::default()
     };
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+    let runtime = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_frontier_release_default(FrontierRuntimeMode::Legacy)
-        .build_app_with_chat_model(model.clone())
+        .build_with_chat_model(model.clone())
         .await?;
+    let service = &runtime.app;
     let id = service.session().start_session().await?.session_id;
     service
         .session()
@@ -1128,6 +1129,70 @@ async fn retry_measures_rendered_request() -> Result<()> {
         .map(|event| serde_json::from_str::<serde_json::Value>(&event.payload_json))
         .collect::<serde_json::Result<Vec<_>>>()?;
     assert_eq!(measurements.len(), 2);
+    let guard: serde_json::Value = serde_json::from_str(
+        &events
+            .iter()
+            .rev()
+            .find(|e| e.event_kind == "ContextFinalGuardEvaluated")
+            .unwrap()
+            .payload_json,
+    )?;
+    let metrics = &guard["context_attempt_metrics_v1"];
+    assert_eq!(metrics["saved_units"], before - after);
+    assert_eq!(
+        metrics["source_units"]
+            .as_object()
+            .unwrap()
+            .values()
+            .map(|v| v.as_u64().unwrap())
+            .sum::<u64>(),
+        u64::from(after)
+    );
+    assert_eq!(
+        metrics["constraint_coverage"],
+        serde_json::json!({"verified":0,"required":0})
+    );
+    assert_eq!(measurements[1]["model_call_id"], guard["model_call_id"]);
+    assert_eq!(measurements[1]["retry_attempt_id"], guard["attempt_id"]);
+    use zen_agent_ports::ReductionMetricsStorePort;
+    let pool = sqlx::SqlitePool::connect(&runtime.database_url).await?;
+    let store = SqliteRuntimeStateStore::connect(&runtime.database_url).await?;
+    let workspace: String =
+        sqlx::query_scalar("SELECT workspace_id FROM sessions WHERE session_id=?")
+            .bind(&id)
+            .fetch_one(&pool)
+            .await?;
+    let window = || zen_agent_domain::ReductionMetricsWindow {
+        start_unix_secs: 0,
+        end_unix_secs: 4_000_000_000,
+    };
+    let report = store.context_attempt_rollups(&workspace, window()).await?;
+    assert_eq!(
+        report.groups.iter().map(|g| g.overflow_calls).sum::<u64>(),
+        1
+    );
+    assert_eq!(
+        report.groups.iter().map(|g| g.recovered_calls).sum::<u64>(),
+        1
+    );
+    assert_eq!(report.groups.iter().map(|g| g.preparations).sum::<u64>(), 3);
+    assert!(report.groups.iter().all(|g| g.p95_micros >= g.p50_micros));
+    assert!(store
+        .context_attempt_rollups("another workspace", window())
+        .await?
+        .groups
+        .is_empty());
+    assert!(store
+        .context_attempt_rollups(
+            &workspace,
+            zen_agent_domain::ReductionMetricsWindow {
+                start_unix_secs: 0,
+                end_unix_secs: 1
+            }
+        )
+        .await?
+        .groups
+        .is_empty());
     let error = events
         .iter()
         .find(|event| event.event_kind == "ProviderErrorClassified")
@@ -1146,7 +1211,7 @@ async fn retry_measures_rendered_request() -> Result<()> {
         );
         assert!(event["before_checkpoint_id"].is_null() && event["after_checkpoint_id"].is_null());
     }
-    let diagnostics = service.session().inspect_session(id, 0, 64).await?;
+    let diagnostics = service.session().inspect_session(id.clone(), 0, 64).await?;
     assert_eq!(diagnostics.latest_retry_input_units_before, Some(before));
     assert_eq!(diagnostics.latest_retry_input_units_after, Some(after));
     assert_eq!(diagnostics.latest_retry_state.as_deref(), Some("succeeded"));
@@ -1156,6 +1221,45 @@ async fn retry_measures_rendered_request() -> Result<()> {
     );
     assert_eq!(diagnostics.latest_checkpoint_source_sequence_start, Some(2));
     assert_eq!(diagnostics.latest_checkpoint_source_sequence_end, Some(11));
+    let task = guard["task_id"].as_str().unwrap();
+    let totals = |r: zen_agent_domain::AttemptRollupReport| {
+        r.groups.iter().fold((0, 0, 0), |(n, ok, c), g| {
+            (
+                n + g.overflow_calls,
+                ok + g.recovered_calls,
+                c + g.cancelled_calls,
+            )
+        })
+    };
+    // An accepted retry is final for this call. A later tool step can
+    // still fail or be cancelled without undoing its provider outcome.
+    for outcome in ["FAILED", "CANCELLED"] {
+        sqlx::query("UPDATE runtime_events SET payload_json=json_set(payload_json,'$.to_state',?) WHERE session_id=? AND event_kind='TaskStateChanged' AND json_extract(payload_json,'$.task_id')=? AND upper(json_extract(payload_json,'$.to_state')) IN ('COMPLETED','FAILED')")
+            .bind(outcome).bind(&id).bind(task).execute(&pool).await?;
+        assert_eq!(
+            totals(store.context_attempt_rollups(&workspace, window()).await?),
+            (1, 1, 0)
+        );
+    }
+    sqlx::query("DELETE FROM runtime_events WHERE session_id=? AND event_kind='ReactiveRetryAttemptRecorded' AND json_extract(payload_json,'$.result_state')='succeeded'")
+        .bind(&id).execute(&pool).await?;
+    assert_eq!(
+        totals(store.context_attempt_rollups(&workspace, window()).await?),
+        (0, 0, 1)
+    );
+    sqlx::query("UPDATE runtime_events SET payload_json=json_set(payload_json,'$.recovery_disposition','Fail') WHERE session_id=? AND event_kind='ProviderErrorClassified'")
+        .bind(&id).execute(&pool).await?;
+    assert_eq!(
+        totals(store.context_attempt_rollups(&workspace, window()).await?),
+        (1, 0, 0)
+    );
+    sqlx::query("UPDATE runtime_events SET payload_json=zeroblob(131073) WHERE session_id=? AND event_kind='ProviderErrorClassified'")
+        .bind(&id).execute(&pool).await?;
+    assert!(store
+        .context_attempt_rollups(&workspace, window())
+        .await
+        .is_err());
+
     Ok(())
 }
 

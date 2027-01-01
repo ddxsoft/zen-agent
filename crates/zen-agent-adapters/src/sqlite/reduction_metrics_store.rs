@@ -12,6 +12,69 @@ use super::SqliteRuntimeStateStore;
 
 #[async_trait]
 impl ReductionMetricsStorePort for SqliteRuntimeStateStore {
+    async fn context_attempt_rollups(
+        &self,
+        workspace_id: &str,
+        window: ReductionMetricsWindow,
+    ) -> Result<zen_agent_domain::AttemptRollupReport> {
+        anyhow::ensure!(
+            !workspace_id.trim().is_empty() && window.start_unix_secs < window.end_unix_secs,
+            "invalid attempt metrics scope"
+        );
+        // Pull the complete lifecycle of the selected sessions in one read
+        // snapshot. Window membership follows each guard even if terminal
+        // events fall outside it. Refuse truncation rather than biasing rates.
+        let rows = sqlx::query(
+            r#"WITH cohort AS (
+                SELECT DISTINCT s.session_id FROM sessions s JOIN runtime_events g ON g.session_id=s.session_id
+                WHERE s.workspace_id=?1 AND g.event_kind='ContextFinalGuardEvaluated'
+                AND unixepoch(g.recorded_at)>=?2 AND unixepoch(g.recorded_at)<?3
+            ), meta AS MATERIALIZED (
+                SELECT e.event_id, length(CAST(e.payload_json AS BLOB)) AS bytes
+                FROM cohort c JOIN runtime_events e ON e.session_id=c.session_id
+                WHERE e.event_kind IN ('ContextFinalGuardEvaluated','ModelCallStarted','ProviderErrorClassified',
+                    'ReactiveRetryAttemptRecorded','TaskStateChanged','AssistantTurnInterrupted','AssistantTurnFailed','TurnCancelled')
+                LIMIT 16385
+            ), limits AS (
+                SELECT count(*)<=16384 AND sum(bytes)<=16777216 AND max(bytes)<=131072 AS ok
+                FROM meta
+            )
+            SELECT e.session_id,e.sequence_no,e.event_kind,e.recorded_at,
+                CASE WHEN limits.ok AND typeof(e.payload_json)='text'
+                    THEN CASE WHEN json_valid(e.payload_json)
+                        THEN CASE WHEN json_type(e.payload_json)='object' THEN e.payload_json END
+                    END
+                END AS payload
+            FROM limits CROSS JOIN meta JOIN runtime_events e ON e.event_id=meta.event_id"#,
+        )
+        .bind(workspace_id)
+        .bind(window.start_unix_secs)
+        .bind(window.end_unix_secs)
+        .fetch_all(&self.pool).await?;
+        anyhow::ensure!(rows.len() <= 16384, "attempt cohort exceeds read limit");
+        let events = rows
+            .iter()
+            .map(|r| -> Result<_> {
+                let at = super::session_store::parse_timestamp(r.try_get("recorded_at")?)?
+                    .unix_timestamp();
+                Ok((
+                    zen_agent_domain::ContextAttemptEvent {
+                        session_id: r.try_get("session_id")?,
+                        sequence_no: r.try_get("sequence_no")?,
+                        kind: r.try_get("event_kind")?,
+                        payload_json: r.try_get::<Option<&str>, _>("payload")?
+                            .ok_or_else(|| anyhow!("invalid or oversized attempt cohort"))?,
+                    },
+                    (window.start_unix_secs..window.end_unix_secs).contains(&at),
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(zen_agent_domain::aggregate_context_attempts(
+            workspace_id,
+            events,
+        ))
+    }
+
     async fn append_reduction_invocation_metric_sample(
         &self,
         sample: ReductionInvocationMetricSample,

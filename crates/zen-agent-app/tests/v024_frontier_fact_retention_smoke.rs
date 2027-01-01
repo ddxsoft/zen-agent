@@ -1371,6 +1371,31 @@ fn fold_preserves_authorized_facts() -> Result<()> {
             .expect("validated fold");
         assert!(first.compressed_transcript.contains("complete_goal"));
         submit_completed(&app, &sid, "SEED_TOOL_P314").await?;
+        let events = app
+            .session()
+            .list_runtime_events_after(session.session_id.clone(), 0)
+            .await?;
+        let view = zen_agent_domain::latest_context_attempt(
+            &session.session_id,
+            &events
+                .iter()
+                .map(|e| zen_agent_domain::ContextAttemptEvent {
+                    session_id: &session.session_id,
+                    sequence_no: e.sequence_no,
+                    kind: &e.event_kind,
+                    payload_json: &e.payload_json,
+                })
+                .collect::<Vec<_>>(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            view.constraint_coverage,
+            Some(zen_agent_domain::ConstraintCoverage {
+                required: 1,
+                verified: 1
+            })
+        );
         let next = store
             .get_latest_session_projection(&sid)
             .await?

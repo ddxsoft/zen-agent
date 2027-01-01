@@ -387,7 +387,7 @@ pub fn active_tool_schema_names(messages: &[ModelMessage]) -> BTreeSet<String> {
     names
 }
 
-pub(crate) fn message_origins(
+pub fn message_origins(
     messages: &[ModelMessage],
 ) -> impl Iterator<Item = (usize, ContextSourceKind, ContextCandidateId)> + '_ {
     let active_start = active_tool_chain_start(messages);
@@ -522,7 +522,7 @@ pub fn candidates_from_tools(
         .collect()
 }
 
-pub(crate) fn source_render_rank(source: ContextSourceKind) -> u16 {
+pub fn source_render_rank(source: ContextSourceKind) -> u16 {
     match source {
         ContextSourceKind::System => 10,
         ContextSourceKind::Profile => 20,

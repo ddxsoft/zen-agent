@@ -182,6 +182,20 @@ async fn bounded_canary_migrates_a_legacy_projection_with_its_exact_source_range
     .await?;
 
     let evidence = submit_frontier::submit(&app, &started.session_id, "migration-user").await?;
+    let events = app
+        .session()
+        .list_runtime_events_after(started.session_id.clone(), 0)
+        .await?;
+    let guard: serde_json::Value = serde_json::from_str(
+        &events
+            .iter()
+            .rev()
+            .find(|e| e.event_kind == "ContextFinalGuardEvaluated")
+            .unwrap()
+            .payload_json,
+    )?;
+    assert!(guard["context_attempt_metrics_v1"]["source_units"].is_object());
+    assert!(guard["context_attempt_metrics_v1"]["constraint_coverage"].is_null());
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
     let envelope = store
         .get_latest_session_projection_row_envelope(&SessionId(Uuid::parse_str(

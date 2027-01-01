@@ -240,6 +240,7 @@ impl ModelChatRequestRuntimePort for RuntimeArchitecture {
         task_id: &str,
         next_sequence_no: &mut i64,
         metadata: &ChatModelCapabilityMetadata,
+        attempt: &zen_agent_ports::ModelAttemptContext,
         calibration_estimate: &zen_agent_domain::ProviderUsageEstimateEvidence,
         input_tokens: Option<u32>,
         output_tokens: Option<u32>,
@@ -250,6 +251,7 @@ impl ModelChatRequestRuntimePort for RuntimeArchitecture {
             task_id,
             next_sequence_no,
             metadata,
+            attempt,
             calibration_estimate,
             input_tokens,
             output_tokens,
@@ -423,6 +425,12 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
 
     fn model_fallback_routes(&self) -> Vec<zen_agent_ports::ModelRouteDescriptor> {
         self.adapters.chat_model.fallback_routes()
+    }
+
+    fn attempt_budget_digest(&self) -> String {
+        crate::session::workflow::context_pressure::digest_context_budget_policy(
+            &self.options.context_budget_policy,
+        )
     }
 
     fn calibration_rollout_mode(&self) -> zen_agent_domain::CalibrationRolloutMode {
@@ -1947,6 +1955,9 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
                 } else {
                     0
                 };
+                if let Some(baseline) = &mut prompt_trace.attempt_baseline {
+                    baseline.include_wakeup(&block);
+                }
                 messages.insert(insert_at, zen_agent_domain::ModelMessage::system(block));
             }
         }
@@ -1967,6 +1978,9 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
                 } else {
                     0
                 };
+                if let Some(baseline) = &mut prompt_trace.attempt_baseline {
+                    baseline.include_wakeup(&block);
+                }
                 messages.insert(insert_at, zen_agent_domain::ModelMessage::system(block));
             }
         }

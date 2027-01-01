@@ -450,6 +450,13 @@ impl RuntimeArchitecture {
                 session.owner_id,
             )) as Arc<dyn LlmCompactionSummarizer>
         });
+        snapshot.prompt_trace.attempt_baseline =
+            Some(crate::session::context_attempt::AttemptBaseline::capture(
+                &session.session_id,
+                &snapshot.session_prompt_context,
+                &snapshot.messages,
+                resolved_policy,
+            ));
         let applied_reduction = crate::session::reduction::reduce_submit_prompt_messages(
             snapshot.messages,
             &mut snapshot.prompt_trace,
@@ -828,6 +835,7 @@ impl RuntimeArchitecture {
         task_id: &str,
         next_sequence_no: &mut i64,
         metadata: &ChatModelCapabilityMetadata,
+        attempt: &zen_agent_ports::ModelAttemptContext,
         calibration_estimate: &zen_agent_domain::ProviderUsageEstimateEvidence,
         input_tokens: Option<u32>,
         output_tokens: Option<u32>,
@@ -871,23 +879,26 @@ impl RuntimeArchitecture {
             session_id,
             next_sequence_no,
             RuntimeEventKind::ProviderUsageRecorded,
-            serde_json::to_string(&PromptExecutionWorkflow::provider_usage_recorded_payload(
-                task_id.to_owned(),
-                metadata,
-                Some(
-                    crate::session::workflow::context_pressure::digest_context_budget_policy(
-                        &self.options.context_budget_policy,
+            crate::session::context_attempt::encode_route(
+                &PromptExecutionWorkflow::provider_usage_recorded_payload(
+                    task_id.to_owned(),
+                    metadata,
+                    Some(
+                        crate::session::workflow::context_pressure::digest_context_budget_policy(
+                            &self.options.context_budget_policy,
+                        ),
                     ),
+                    Some(1),
+                    calibration_estimate,
+                    calibration,
+                    calibration_state,
+                    calibration_observation_id.clone(),
+                    input_tokens,
+                    output_tokens,
+                    total_tokens,
                 ),
-                Some(1),
-                calibration_estimate,
-                calibration,
-                calibration_state,
-                calibration_observation_id.clone(),
-                input_tokens,
-                output_tokens,
-                total_tokens,
-            ))?,
+                attempt,
+            )?,
         )
         .await?;
 

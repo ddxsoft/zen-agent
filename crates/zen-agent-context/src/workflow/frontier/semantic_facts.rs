@@ -167,7 +167,7 @@ pub(super) fn constraint_key(session: &zen_agent_domain::SessionId, value: &str)
 
 // Only a complete, anchored user directive can name an earlier event. Ordinary
 // prose mentioning a number or an assistant's quoted instructions cannot do so.
-pub(super) fn correction_target(value: &str) -> Option<i64> {
+pub fn correction_target(value: &str) -> Option<i64> {
     let text: String = serde_json::from_str(value.strip_prefix("User quotation: ")?).ok()?;
     let body = text
         .strip_prefix("correct constraint #")
@@ -696,7 +696,7 @@ pub(crate) fn is_protected_instruction(text: &str) -> bool {
     is_constraint_quote(text) || is_explicit_goal(text)
 }
 
-fn is_constraint_quote(text: &str) -> bool {
+pub fn is_constraint_quote(text: &str) -> bool {
     let lower = text
         .split_whitespace()
         .collect::<Vec<_>>()

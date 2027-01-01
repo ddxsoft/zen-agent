@@ -24,6 +24,7 @@ use crate::app::services::model_chat_request::{
     ModelChatAttemptFailure, PendingDispatchEvidence, PendingSkillDecision,
 };
 use crate::session::{
+    context_attempt,
     cancellation::{TurnExecutionContext, TurnPhase, TurnTerminalOutcome},
     context_evidence::{blocked_attempt_evidence, project_for_provider_attempt},
     context_planning::{
@@ -52,8 +53,24 @@ fn bounded_model_failure_message(category: &str) -> &'static str {
     }
 }
 
+#[derive(PartialEq, Eq, Clone, Copy)]
+struct RetryScale {
+    revision: u16,
+    ratio: u32,
+    protocol: u32,
+    schema: u32,
+    reserve: u32,
+    output: Option<u32>,
+    names: EffectiveToolNamePolicy,
+}
+
 #[derive(serde::Serialize)]
 struct RetryMeasurement {
+    model_call_id: String,
+    trigger_attempt_id: String,
+    route_digest: String,
+    #[serde(skip)]
+    scale: RetryScale,
     #[serde(flatten)]
     payload: ReactiveRetryAttemptRecordedPayload,
     input_bytes_before: usize,
@@ -190,6 +207,8 @@ pub(crate) trait ModelCompletionRetryRuntimePort: Sync {
     fn delegated_route_fingerprint(&self, fallback: Option<usize>) -> Result<Option<String>>;
 
     fn model_fallback_routes(&self) -> Vec<ModelRouteDescriptor>;
+
+    fn attempt_budget_digest(&self) -> String;
 
     fn calibration_rollout_mode(&self) -> zen_agent_domain::CalibrationRolloutMode;
 
@@ -369,6 +388,7 @@ impl ModelCompletionReliabilityService {
 
         loop {
             input.turn_context.checkpoint()?;
+            let preparation_start = std::time::Instant::now();
             let mut attempt = state.next_attempt(&input, &route);
             // Bind the reduction to the actual next attempt, even if its new
             // budget prevents dispatch. Later transport retries have their own IDs.
@@ -459,6 +479,9 @@ impl ModelCompletionReliabilityService {
                                     Some(ready.dispatch.clone()),
                                     control.as_ref().map(|c| c.frontier.clone()),
                                 ));
+                                if let Some(baseline) = &mut input.context_evidence_base.baseline {
+                                    baseline.bind_committed(&ready.dispatch.messages);
+                                }
                                 input.messages = ready.dispatch.messages;
                                 input.context_planning_seed = ready.dispatch.seed;
                                 return Ok((ready.prepared, calibration));
@@ -583,7 +606,14 @@ impl ModelCompletionReliabilityService {
                                 &input.session.session_id,
                                 next_sequence_no,
                                 RuntimeEventKind::ContextFinalGuardEvaluated,
-                                serde_json::to_string(&guard)?,
+                                context_attempt::encode(
+                                    &guard,
+                                    &context_attempt::metrics(
+                                        &route,
+                                        runtime.attempt_budget_digest(),
+                                        preparation_start,
+                                    ),
+                                )?,
                             )
                             .await?;
                     }
@@ -607,6 +637,50 @@ impl ModelCompletionReliabilityService {
                 &calibration,
                 calibration_mode,
             );
+            let mut metrics = context_attempt::metrics(
+                &route,
+                runtime.attempt_budget_digest(),
+                preparation_start,
+            );
+            let ratio = context_attempt::ratio(calibration.attempt);
+            let scale = RetryScale {
+                revision: prepared.estimate.estimator_revision,
+                ratio,
+                protocol: prepared.estimate.protocol_overhead_units,
+                schema: prepared.estimate.tool_schema_units,
+                reserve: prepared.envelope.output_reserve_units,
+                output: prepared.output_limit(),
+                names: prepared.tool_name_projection.policy(),
+            };
+            let before = if let Some(retry) = &pending_compaction {
+                (scale == retry.scale && metrics.route_digest == retry.route_digest)
+                    .then_some(retry.payload.input_units_before)
+            } else if state.prompt_compaction_used || input.active_turn == ActiveTurn::AnswerRepair
+            {
+                None
+            } else {
+                input
+                    .context_evidence_base
+                    .baseline
+                    .as_ref()
+                    .and_then(|b| b.before(&prepared, research_prompt, ratio))
+            };
+            let insufficient_reduction = pending_compaction.as_ref().is_some_and(|retry| {
+                u64::from(retry.payload.input_units_after) * 5
+                    > u64::from(retry.payload.input_units_before) * 4
+            });
+            metrics.locally_blocked =
+                prepared.guard_decision.state != FinalGuardState::Safe || insufficient_reduction;
+            context_attempt::measure(
+                &mut metrics,
+                &input.session.session_id,
+                &input.context_evidence_base,
+                &prepared,
+                &input.context_planning_seed,
+                ratio,
+                before,
+                state.prompt_compaction_used,
+            );
             Self::record_attempt_model_call_started(
                 runtime,
                 &input.session,
@@ -618,6 +692,7 @@ impl ModelCompletionReliabilityService {
                 &calibration.decision,
                 calibration_mode,
                 &context_evidence_projection,
+                &metrics,
             )
             .await?;
             let guard = prepared.guard_decision;
@@ -629,29 +704,30 @@ impl ModelCompletionReliabilityService {
                     &input.session.session_id,
                     next_sequence_no,
                     RuntimeEventKind::ContextFinalGuardEvaluated,
-                    serde_json::to_string(&ContextFinalGuardEvaluatedPayload {
-                        task_id: input.executing_task.task_id.0.to_string(),
-                        model_call_id: attempt.identity.model_call_id.clone(),
-                        attempt_id: attempt.identity.attempt_id.clone(),
-                        provider: route.provider.clone(),
-                        model: route.model.clone(),
-                        state: guard_state.canonical_name().to_owned(),
-                        reason: guard_reason.canonical_name().to_owned(),
-                        estimated_input_units: prepared.estimate.total_input_units,
-                        hard_input_limit_units: guard.hard_input_limit_units,
-                        remaining_reducible_stage_count: guard.remaining_reducible_stage_count,
-                        degraded_stage_count: guard.degraded_stage_count,
-                        provider_call_allowed,
-                        context_control_evidence_v2: context_evidence_projection.evidence.clone(),
-                        context_evidence_projection_degraded_reason: context_evidence_projection
-                            .degraded_reason,
-                    })?,
+                    context_attempt::encode(
+                        &ContextFinalGuardEvaluatedPayload {
+                            task_id: input.executing_task.task_id.0.to_string(),
+                            model_call_id: attempt.identity.model_call_id.clone(),
+                            attempt_id: attempt.identity.attempt_id.clone(),
+                            provider: route.provider.clone(),
+                            model: route.model.clone(),
+                            state: guard_state.canonical_name().to_owned(),
+                            reason: guard_reason.canonical_name().to_owned(),
+                            estimated_input_units: prepared.estimate.total_input_units,
+                            hard_input_limit_units: guard.hard_input_limit_units,
+                            remaining_reducible_stage_count: guard.remaining_reducible_stage_count,
+                            degraded_stage_count: guard.degraded_stage_count,
+                            provider_call_allowed,
+                            context_control_evidence_v2: context_evidence_projection
+                                .evidence
+                                .clone(),
+                            context_evidence_projection_degraded_reason:
+                                context_evidence_projection.degraded_reason,
+                        },
+                        &metrics,
+                    )?,
                 )
                 .await?;
-            let insufficient_reduction = pending_compaction.as_ref().is_some_and(|retry| {
-                u64::from(retry.payload.input_units_after) * 5
-                    > u64::from(retry.payload.input_units_before) * 4
-            });
             if !provider_call_allowed || insufficient_reduction {
                 let reason = if !provider_call_allowed {
                     guard_reason.canonical_name()
@@ -869,6 +945,7 @@ impl ModelCompletionReliabilityService {
                                 &input,
                                 &attempt,
                                 &mut prepared,
+                                scale,
                                 research_prompt.is_none() && approved_route.is_none(),
                             )
                             .await?;
@@ -1063,7 +1140,7 @@ impl ModelCompletionReliabilityService {
                 &session.session_id,
                 next_sequence_no,
                 RuntimeEventKind::ProviderErrorClassified,
-                serde_json::to_string(&payload)?,
+                context_attempt::encode_route(&payload, attempt)?,
             )
             .await
     }
@@ -1079,6 +1156,7 @@ impl ModelCompletionReliabilityService {
         calibration: &CalibrationRuntimeDecision,
         calibration_mode: zen_agent_domain::CalibrationRolloutMode,
         context_evidence_projection: &ContextEvidenceProjectionOutcome,
+        metrics: &zen_agent_domain::ContextAttemptMetricsV1,
     ) -> Result<()>
     where
         R: ModelCompletionRetryRuntimePort + ?Sized,
@@ -1184,7 +1262,7 @@ impl ModelCompletionReliabilityService {
                 &session.session_id,
                 next_sequence_no,
                 RuntimeEventKind::ModelCallStarted,
-                serde_json::to_string(&payload)?,
+                context_attempt::encode(&payload, metrics)?,
             )
             .await
     }
@@ -1489,6 +1567,7 @@ impl ModelCompletionReliabilityService {
         input: &ModelCompletionRetryInput,
         attempt: &ModelAttemptContext,
         prepared: &mut PreparedProviderAttempt,
+        scale: RetryScale,
         allow_summary: bool,
     ) -> Result<Option<RetryMeasurement>> {
         let active = input.active_turn.start(&prepared.request.messages)?;
@@ -1581,6 +1660,14 @@ impl ModelCompletionReliabilityService {
             prepared.record_compacted_history(&removed);
         }
         Ok(Some(RetryMeasurement {
+            scale,
+            route_digest: zen_agent_domain::context_route_digest(
+                &attempt.route.route_id,
+                &attempt.route.provider,
+                &attempt.route.model,
+            ),
+            model_call_id: attempt.identity.model_call_id.clone(),
+            trigger_attempt_id: attempt.identity.attempt_id.clone(),
             payload: ReactiveRetryAttemptRecordedPayload {
                 task_id: input.executing_task.task_id.0.to_string(),
                 retry_attempt_id: attempt.identity.attempt_id.clone(),
