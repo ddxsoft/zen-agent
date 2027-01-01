@@ -8,8 +8,8 @@ use std::time::Duration;
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult,
     ContextPlanningRolloutOverride, ContextReductionPolicy, ContextReductionPolicyOverride,
-    FrontierRuntimeMode, ModelCallStartedPayload, ModelMessage, ModelReliabilityPolicy,
-    ModelToolCall, NormalizedProviderError,
+    EffectiveToolNamePolicy, FrontierRuntimeMode, ModelCallStartedPayload, ModelMessage,
+    ModelReliabilityPolicy, ModelToolCall, NormalizedProviderError, ToolNameProjectionSnapshot,
 };
 use zen_agent_ports::{
     ChatModelCapabilityMetadata, ChatModelPort, ModelAttemptContext, ModelRouteDescriptor,
@@ -485,6 +485,7 @@ struct FallbackScriptModel {
     fallback_succeeds: bool,
     fallback_max_context_units: Option<u32>,
     compact_first: bool,
+    tool_replay: Option<Arc<Mutex<Vec<ChatCompletionRequest>>>>,
 }
 
 impl FallbackScriptModel {
@@ -497,6 +498,7 @@ impl FallbackScriptModel {
             fallback_succeeds: true,
             fallback_max_context_units: None,
             compact_first: false,
+            tool_replay: None,
         }
     }
 
@@ -510,6 +512,14 @@ impl FallbackScriptModel {
 
 #[async_trait]
 impl ChatModelPort for FallbackScriptModel {
+    fn fallback_tool_name_policy(&self, _index: usize) -> EffectiveToolNamePolicy {
+        if self.tool_replay.is_some() {
+            EffectiveToolNamePolicy::ProviderSafeV1
+        } else {
+            self.tool_name_policy()
+        }
+    }
+
     fn effective_output_limit(
         &self,
         fallback: Option<usize>,
@@ -525,13 +535,28 @@ impl ChatModelPort for FallbackScriptModel {
 
     async fn complete_attempt(
         &self,
-        _request: ChatCompletionRequest,
+        request: ChatCompletionRequest,
         attempt: &ModelAttemptContext,
     ) -> Result<ChatCompletionResult> {
         self.attempts
             .lock()
             .expect("attempts lock")
             .push(attempt.clone());
+        if let Some(captured) = &self.tool_replay {
+            let mut requests = captured.lock().expect("capture");
+            requests.push(request);
+            if requests.len() == 1 {
+                return Ok(ChatCompletionResult {
+                    outcome: ChatCompletionOutcome::ToolCalls {
+                        tool_calls: vec![ModelToolCall {
+                            tool_call_id: "echo-before-switch".into(),
+                            tool_name: "native.echo".into(),
+                            arguments_json: r#"{"text":"echo"}"#.into(),
+                        }],
+                    },
+                });
+            }
+        }
         if self.compact_first && attempt.identity.attempt_no == 1 {
             return Err(NormalizedProviderError::prompt_too_long("primary overflow").into());
         }
@@ -1110,6 +1135,87 @@ async fn retry_sequence_is_identical_after_a_successful_tool_result() -> Result<
     assert!(observed[1..]
         .windows(2)
         .all(|pair| pair[0].identity.model_call_id == pair[1].identity.model_call_id));
+    Ok(())
+}
+
+#[tokio::test]
+async fn compacted_fallback_reprojects_only_retained_tools_and_history() -> Result<()> {
+    let mut model = FallbackScriptModel::new(true);
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    model.tool_replay = Some(captured.clone());
+    model.compact_first = true;
+    model.fallback_max_context_units = Some(10_000);
+    let (service, id) = retry_history::start(model).await?;
+    let answer = service
+        .session()
+        .submit_prompt(id.clone(), "echo then answer".into())
+        .await?;
+    assert_eq!(answer.assistant_text, "fallback-ok");
+    let events = service.session().list_runtime_events_after(id, 0).await?;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event_kind == "ToolCallCompleted")
+            .count(),
+        1
+    );
+
+    let requests = captured.lock().expect("captured requests");
+    assert_eq!(requests.len(), 4);
+    let (reduced, fallback) = (&requests[2], &requests[3]);
+    assert!(reduced.messages.len() < requests[1].messages.len());
+    let names = reduced
+        .tools
+        .iter()
+        .map(|tool| tool.name.clone())
+        .collect::<Vec<_>>();
+    let projection =
+        ToolNameProjectionSnapshot::build(EffectiveToolNamePolicy::ProviderSafeV1, &names)?;
+    let wire = projection.wire_for_canonical("native.echo").expect("echo");
+    assert_ne!(wire, "native.echo");
+    assert_eq!(
+        fallback
+            .tools
+            .iter()
+            .map(|tool| tool.name.clone())
+            .collect::<Vec<_>>(),
+        projection.callable_wire_names()
+    );
+    assert!(fallback
+        .tools
+        .iter()
+        .all(|tool| tool.description.contains(&format!("`{}`", tool.name))));
+    let mut expected = reduced.messages.clone();
+    for message in &mut expected {
+        for call in &mut message.tool_calls {
+            call.tool_name = projection.wire_for_history(&call.tool_name);
+        }
+        if let Some(name) = &mut message.tool_name {
+            *name = projection.wire_for_history(name);
+        }
+    }
+    assert!(expected.iter().any(|message| {
+        message
+            .tool_calls
+            .iter()
+            .any(|call| call.tool_call_id == "echo-before-switch" && call.tool_name == wire)
+    }));
+    assert!(expected
+        .iter()
+        .any(|message| message.tool_call_id.as_deref() == Some("echo-before-switch")));
+    assert!(fallback.messages == expected);
+    let guard = events
+        .iter()
+        .rev()
+        .find(|event| event.event_kind == "ContextFinalGuardEvaluated")
+        .expect("final attempt guard");
+    let guard: zen_agent_domain::ContextFinalGuardEvaluatedPayload =
+        serde_json::from_str(&guard.payload_json)?;
+    assert_eq!(guard.model, "fallback-model-0");
+    assert_eq!(
+        guard.estimated_input_units,
+        zen_agent_app::estimate_request_units_for_test(fallback, 128).total_input_units
+    );
     Ok(())
 }
 

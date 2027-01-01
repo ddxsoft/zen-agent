@@ -17,7 +17,7 @@ use zen_agent_ports::{
     ModelRouteDescriptor,
 };
 
-use super::provider_tool_names::decode_provider_tool_result;
+use super::provider_tool_names::{decode_provider_tool_result, project_provider_tool_request};
 
 use crate::app::services::model_assistant_completion::AssistantTerminalOutcome;
 use crate::app::services::model_chat_request::{
@@ -88,8 +88,75 @@ pub(crate) struct AcceptedModelAttempt {
     pub selected_skill_slots: Vec<usize>,
     pub identity: ModelAttemptIdentity,
     pub completion: ChatCompletionResult,
+    /// Exact provider-visible schemas, used for pressure on the next step.
     pub request_tools: Vec<ToolSpec>,
     pub tool_name_projection: ToolNameProjectionSnapshot,
+}
+
+/// A route switch can change the model's spelling of a tool. Only translate
+/// names here. History, arguments and selected tools come from the reduced
+/// request, so a larger fallback window never restores discarded content.
+fn reproject_reduced_tools(
+    prepared: &mut PreparedProviderAttempt,
+    input: &ModelCompletionRetryInput,
+    policy: EffectiveToolNamePolicy,
+) -> Result<()> {
+    let previous = &prepared.tool_name_projection;
+    if previous.policy() == policy {
+        return Ok(());
+    }
+
+    // An archived call can name a tool outside the authorized catalog.
+    // Only use original names for replay, never as a callable catalog.
+    let mut history = std::collections::HashMap::new();
+    for message in &input.messages {
+        for name in message
+            .tool_calls
+            .iter()
+            .map(|call| &call.tool_name)
+            .chain(&message.tool_name)
+        {
+            let wire = previous.wire_for_history(name);
+            if history
+                .insert(wire, name)
+                .is_some_and(|other| other != name)
+            {
+                return Err(ProviderAttemptPreparationError::Projection.into());
+            }
+        }
+    }
+    for message in &mut prepared.request.messages {
+        for name in message
+            .tool_calls
+            .iter_mut()
+            .map(|call| &mut call.tool_name)
+            .chain(&mut message.tool_name)
+        {
+            let &canonical = history
+                .get(name)
+                .ok_or(ProviderAttemptPreparationError::Projection)?;
+            name.clone_from(canonical);
+        }
+    }
+    let catalog = input
+        .tools
+        .iter()
+        .map(|tool| tool.name.clone())
+        .collect::<Vec<_>>();
+    let projection = ToolNameProjectionSnapshot::build(policy, &catalog)
+        .map_err(|_| ProviderAttemptPreparationError::Projection)?;
+    let next = project_provider_tool_request(
+        ChatCompletionRequest {
+            messages: std::mem::take(&mut prepared.request.messages),
+            tools: std::mem::take(&mut prepared.canonical_tools),
+        },
+        projection,
+    )
+    .map_err(|_| ProviderAttemptPreparationError::Projection)?;
+    prepared.request = next.request;
+    prepared.canonical_tools = next.canonical_tools;
+    prepared.tool_name_projection = next.projection;
+    Ok(())
 }
 
 fn accepts_result(active: &ModelAttemptIdentity, returned: &ModelAttemptIdentity) -> bool {
@@ -323,7 +390,9 @@ impl ModelCompletionReliabilityService {
                         CharFallbackContextUnitEstimator.revision(),
                     )
                     .await;
+                let tool_name_policy = runtime.model_tool_name_policy(attempt.fallback_route_index);
                 if let Some(mut prepared) = reduced_attempt.take() {
+                    reproject_reduced_tools(&mut prepared, &input, tool_name_policy)?;
                     prepared.rebind_route(
                         &input.context_planning_seed,
                         &route,
@@ -340,8 +409,7 @@ impl ModelCompletionReliabilityService {
                         canonical_tools: &input.tools,
                         route: &route,
                         output_limit,
-                        tool_name_policy: runtime
-                            .model_tool_name_policy(attempt.fallback_route_index),
+                        tool_name_policy,
                         mode: input.context_planning_seed.mode,
                         pipeline_enabled: input.context_planning_seed.pipeline_enabled,
                         calibration: calibration.attempt,
@@ -573,7 +641,7 @@ impl ModelCompletionReliabilityService {
                             completion,
                             &prepared.tool_name_projection,
                         ),
-                        request_tools: prepared.canonical_tools,
+                        request_tools: prepared.request.tools,
                         tool_name_projection: prepared.tool_name_projection,
                     };
                     if !accepts_result(&attempt.identity, &accepted.identity) {
@@ -644,12 +712,15 @@ impl ModelCompletionReliabilityService {
                             let accepted = AcceptedModelAttempt {
                                 selected_skill_slots: selected_skill_slots.clone(),
                                 identity: attempt.identity.clone(),
-                                completion: ChatCompletionResult {
-                                    outcome: ChatCompletionOutcome::ToolCalls {
-                                        tool_calls: completed_tool_calls,
+                                completion: decode_provider_tool_result(
+                                    ChatCompletionResult {
+                                        outcome: ChatCompletionOutcome::ToolCalls {
+                                            tool_calls: completed_tool_calls,
+                                        },
                                     },
-                                },
-                                request_tools: prepared.canonical_tools,
+                                    &prepared.tool_name_projection,
+                                ),
+                                request_tools: prepared.request.tools,
                                 tool_name_projection: prepared.tool_name_projection,
                             };
                             if accepts_result(&attempt.identity, &accepted.identity) {

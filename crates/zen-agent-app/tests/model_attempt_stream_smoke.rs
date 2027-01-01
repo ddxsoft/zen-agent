@@ -7,7 +7,8 @@ use std::{
 use tokio::sync::mpsc::Sender;
 use tokio_stream::wrappers::ReceiverStream;
 use zen_agent_domain::{
-    ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent, NormalizedProviderError,
+    ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent, EffectiveToolNamePolicy,
+    NormalizedProviderError, ToolNameProjectionSnapshot,
 };
 use zen_agent_ports::{
     ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream, ModelRouteDescriptor,
@@ -99,6 +100,10 @@ struct KnownReadyToolFailureStreamModel {
 
 #[async_trait]
 impl ChatModelPort for KnownReadyToolFailureStreamModel {
+    fn tool_name_policy(&self) -> EffectiveToolNamePolicy {
+        EffectiveToolNamePolicy::ProviderSafeV1
+    }
+
     async fn complete(&self, _request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
         unreachable!("streaming path should be used")
     }
@@ -116,13 +121,13 @@ impl ChatModelPort for KnownReadyToolFailureStreamModel {
                 }),
             ])));
         }
-        let tool_name = request
-            .tools
-            .iter()
-            .find(|tool| tool.name == "native.echo")
-            .expect("runtime request should expose native.echo")
-            .name
-            .clone();
+        let projection =
+            ToolNameProjectionSnapshot::build(self.tool_name_policy(), &["native.echo".into()])?;
+        let tool_name = projection
+            .wire_for_canonical("native.echo")
+            .unwrap()
+            .to_owned();
+        assert!(request.tools.iter().any(|tool| tool.name == tool_name));
         Ok(Box::pin(tokio_stream::iter(vec![
             Ok(ChatModelStreamEvent::ToolCallsReady {
                 tool_calls: vec![zen_agent_domain::ModelToolCall {
@@ -304,6 +309,14 @@ async fn completed_callable_tool_is_retained_when_stream_fails_afterward() -> Re
             .filter(|event| event.event_kind == "ToolCallStarted")
             .count(),
         1
+    );
+    let completed = events
+        .iter()
+        .find(|event| event.event_kind == "ToolCallCompleted")
+        .expect("the accepted wire name must be decoded before dispatch");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&completed.payload_json)?["tool_name"],
+        "native.echo"
     );
     Ok(())
 }
